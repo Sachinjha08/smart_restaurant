@@ -9,49 +9,53 @@ export type MenuCollection = {
   categories: MenuCategory[];
 };
 
+export type MenuItem = {
+  id: number;
+  name: string;
+  description: string;
+  price: number;
+  category: MenuCategory;
+  emoji: string;
+  tag?: string;
+  options?: string[];
+};
+
+export const defaultMenuItems: MenuItem[] = [
+  { id: 101, name: "Crispy Masala Fries", description: "Golden fries tossed with house masala and served with mint mayo.", price: 149, category: "Starters", emoji: "🍟", tag: "Guest favorite" },
+  { id: 102, name: "Chilli Paneer", description: "Crisp paneer, peppers and onion in a tangy Indo-Chinese sauce.", price: 229, category: "Starters", emoji: "🧀", tag: "Popular", options: ["Extra spicy", "Less spicy"] },
+  { id: 103, name: "Tandoori Paneer Tikka", description: "Yogurt-marinated paneer charred in the tandoor with green chutney.", price: 259, category: "Starters", emoji: "🥘" },
+  { id: 104, name: "Butter Paneer Masala", description: "Soft paneer in a velvety tomato and cashew gravy.", price: 289, category: "Mains", emoji: "🍛", tag: "House special" },
+  { id: 105, name: "Dal Makhani", description: "Slow-cooked black lentils finished with butter and cream.", price: 249, category: "Mains", emoji: "🍲" },
+  { id: 106, name: "Chicken Dum Biryani", description: "Fragrant basmati rice, warming spices and tender chicken.", price: 329, category: "Mains", emoji: "🍚", tag: "Bestseller" },
+  { id: 107, name: "Gulab Jamun", description: "Two warm milk-solid dumplings with cardamom syrup.", price: 119, category: "Desserts", emoji: "🍮" },
+  { id: 108, name: "Mango Kulfi", description: "Creamy Indian-style frozen dessert with ripe mango.", price: 139, category: "Desserts", emoji: "🍨" },
+  { id: 109, name: "Sweet Lassi", description: "Chilled yogurt drink, lightly sweetened and topped with a pinch of cardamom.", price: 99, category: "Drinks", emoji: "🥛" },
+  { id: 110, name: "Fresh Lime Soda", description: "Fresh lime, soda and your choice of sweet or salted.", price: 89, category: "Drinks", emoji: "🍋", options: ["Sweet", "Salted", "Half and half"] },
+];
+
 export type RestaurantSetup = {
   id: string;
   name: string;
   location: string;
   tableCount: number;
   menus: MenuCollection[];
+  items: MenuItem[];
 };
 
 export const initialRestaurants: RestaurantSetup[] = [
   {
     id: "bloom-birch",
-    name: "Bloom & Birch",
-    location: "Downtown · Portland",
-    tableCount: 12,
+    name: "Your restaurant",
+    location: "Add your restaurant address",
+    tableCount: 1,
     menus: [
-      { id: "all-day", name: "All day", categories: [...menuCategoryNames] },
-      { id: "weekend-brunch", name: "Weekend brunch", categories: ["Starters", "Mains", "Drinks"] },
-      { id: "drinks", name: "Drinks", categories: ["Drinks"] },
+      { id: "all-day-sample", name: "All Day Menu", categories: ["Starters", "Mains", "Desserts", "Drinks"] },
+      { id: "lunch-sample", name: "Lunch Specials", categories: ["Starters", "Mains", "Drinks"] },
+      { id: "dessert-sample", name: "Desserts & Drinks", categories: ["Desserts", "Drinks"] },
     ],
-  },
-  {
-    id: "sunday-club",
-    name: "Sunday Club",
-    location: "Brooklyn · New York",
-    tableCount: 16,
-    menus: [
-      { id: "sunday-supper", name: "Sunday supper", categories: [...menuCategoryNames] },
-      { id: "cocktails", name: "Cocktails & drinks", categories: ["Drinks"] },
-    ],
-  },
-  {
-    id: "greenhouse-kitchen",
-    name: "Greenhouse Kitchen",
-    location: "East Side · Austin",
-    tableCount: 20,
-    menus: [
-      { id: "breakfast", name: "Breakfast", categories: ["Starters", "Drinks"] },
-      { id: "lunch", name: "Lunch", categories: ["Starters", "Mains", "Drinks"] },
-      { id: "dinner", name: "Dinner", categories: [...menuCategoryNames] },
-    ],
+    items: defaultMenuItems,
   },
 ];
-
 function isMenuCollection(value: unknown): value is MenuCollection {
   if (!value || typeof value !== "object") return false;
   const menu = value as Record<string, unknown>;
@@ -90,10 +94,23 @@ export function readRestaurantSetups(): RestaurantSetup[] {
 
   try {
     const parsed: unknown = JSON.parse(saved);
-    if (isRestaurantSetupList(parsed)) return parsed;
-    console.error("Saved restaurant setup has an invalid shape; using demo defaults.");
+    if (isRestaurantSetupList(parsed)) {
+      const savedRestaurants = parsed
+        .filter((restaurant) => restaurant.id !== "sunday-club" && restaurant.id !== "greenhouse-kitchen")
+        .map((restaurant) => ({
+          ...restaurant,
+          menus: restaurant.menus.filter((menu) => !["all-day", "weekend-brunch", "drinks", "sunday-supper", "cocktails", "breakfast", "lunch", "dinner"].includes(menu.id)).length > 0
+            ? restaurant.menus.filter((menu) => !["all-day", "weekend-brunch", "drinks", "sunday-supper", "cocktails", "breakfast", "lunch", "dinner"].includes(menu.id))
+            : initialRestaurants[0].menus,
+          items: Array.isArray((restaurant as RestaurantSetup).items) && (restaurant as RestaurantSetup).items.length > 0
+            ? (restaurant as RestaurantSetup).items.filter((item) => item.id > 30)
+            : defaultMenuItems,
+        }));
+      return savedRestaurants.length > 0 ? savedRestaurants : initialRestaurants;
+    }
+    console.error("Saved restaurant setup has an invalid shape; using an empty restaurant setup.");
   } catch (error) {
-    console.error("Could not read the saved restaurant setup; using demo defaults.", error);
+    console.error("Could not read the saved restaurant setup; using an empty restaurant setup.", error);
   }
 
   return initialRestaurants;

@@ -1,38 +1,19 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  defaultMenuItems,
   initialRestaurants,
   readRestaurantSetups,
+  type MenuItem,
   type RestaurantSetup,
 } from "../restaurant-data";
 
-type MenuItem = {
-  id: number;
-  name: string;
-  description: string;
-  price: number;
-  category: string;
-  emoji: string;
-  tag?: string;
-  options?: string[];
-};
-
 type CartLine = { item: MenuItem; quantity: number; portion: string; options: string[]; note: string };
 
-const menu: MenuItem[] = [
-  { id: 1, name: "Garden Margherita", description: "Wood-fired tomatoes, fior di latte, basil & our very good olive oil.", price: 18, category: "Mains", emoji: "🍕", tag: "A house favorite", options: ["Extra basil", "Gluten-free base", "Add stracciatella"] },
-  { id: 2, name: "Sunday Truffle Pasta", description: "Fresh pappardelle, wild mushrooms, parmesan & a little truffle.", price: 24, category: "Mains", emoji: "🍝", tag: "So loved", options: ["Extra parmesan", "Gluten-free pasta", "Add grilled chicken"] },
-  { id: 3, name: "Sesame Salmon Bowl", description: "Miso-glazed salmon, crunchy greens, brown rice & sesame.", price: 22, category: "Mains", emoji: "🍣", tag: "Gluten-friendly", options: ["Extra avocado", "Brown rice", "Dressing on the side"] },
-  { id: 4, name: "Little Gem Caesar", description: "Crisp little gem lettuce, sourdough crumbs & creamy anchovy dressing.", price: 14, category: "Starters", emoji: "🥗", options: ["Dressing on the side", "Add grilled chicken", "No croutons"] },
-  { id: 5, name: "Burrata & Stone Fruit", description: "Creamy burrata, ripe peaches, garden mint & toasted sourdough.", price: 16, category: "Starters", emoji: "🍑", tag: "Seasonal" },
-  { id: 6, name: "Honeycomb Cheesecake", description: "Vanilla bean cheesecake, local honeycomb & a little sea salt.", price: 12, category: "Desserts", emoji: "🍰", tag: "Save a little room" },
-  { id: 7, name: "Garden Lemonade", description: "Freshly squeezed lemons, garden mint & just enough sweetness.", price: 7, category: "Drinks", emoji: "🍋", tag: "House-made" },
-  { id: 8, name: "Rosemary Iced Tea", description: "Slow-steeped black tea, rosemary syrup & a squeeze of lemon.", price: 6, category: "Drinks", emoji: "🧋" },
-];
 
 function money(amount: number) {
-  return `$${amount.toFixed(2)}`;
+  return `₹${amount.toFixed(2)}`;
 }
 
 export default function GuestOrderPage() {
@@ -47,13 +28,23 @@ export default function GuestOrderPage() {
   const [specialRequest, setSpecialRequest] = useState("");
   const [cartOpen, setCartOpen] = useState(false);
   const [waiterCalled, setWaiterCalled] = useState(false);
-  const [checkoutDone, setCheckoutDone] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentAmount, setPaymentAmount] = useState(0);
   const [reward, setReward] = useState(false);
   const [paymentMode, setPaymentMode] = useState<"Full" | "Split">("Full");
   const [tipKind, setTipKind] = useState<"percent" | "amount">("percent");
   const [tipValue, setTipValue] = useState(0);
   const [splitCount, setSplitCount] = useState(2);
   const [tableNumber, setTableNumber] = useState("08");
+  const [guest, setGuest] = useState({ name: "", phone: "" });
+  const [identityReady, setIdentityReady] = useState(false);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [orderError, setOrderError] = useState("");
+  const [orderId, setOrderId] = useState("");
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackRating, setFeedbackRating] = useState(5);
+  const [feedbackMessage, setFeedbackMessage] = useState("");
+  const [feedbackSaved, setFeedbackSaved] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -74,7 +65,7 @@ export default function GuestOrderPage() {
   const activeMenu = activeRestaurant.menus.find((entry) => entry.id === selectedMenuId) ?? activeRestaurant.menus[0];
   const categories = activeMenu ? ["Everything", ...activeMenu.categories] : ["Everything"];
   const activeMenuItems = activeMenu
-    ? menu.filter((item) => activeMenu.categories.includes(item.category as (typeof activeMenu.categories)[number]))
+    ? (activeRestaurant.items ?? defaultMenuItems).filter((item) => activeMenu.categories.includes(item.category))
     : [];
   const visibleMenu = category === "Everything" ? activeMenuItems : activeMenuItems.filter((item) => item.category === category);
   const itemCount = cart.reduce((total, line) => total + line.quantity, 0);
@@ -101,10 +92,49 @@ export default function GuestOrderPage() {
     setSpecialRequest("");
   }
 
-  function finishCheckout() {
-    setCheckoutDone(true);
-    setCart([]);
-    setCartOpen(false);
+  async function finishCheckout() {
+    if (!identityReady || savingOrder || cart.length === 0) return;
+    const amount = estimatedTotal / (paymentMode === "Split" ? splitCount : 1);
+    setSavingOrder(true);
+    setOrderError("");
+    try {
+      const response = await fetch("/api/customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...guest,
+          restaurantId,
+          table: tableNumber,
+          total: estimatedTotal,
+          items: cart.map((line) => ({ name: `${line.item.name}${line.options.length ? ` (${line.options.join(", ")})` : ""}`, quantity: line.quantity, price: line.item.price * (line.portion === "Half" ? 0.6 : 1) })),
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not save your order.");
+      setOrderId(result.orderId);
+    } catch (error) {
+      setOrderError(error instanceof Error ? error.message : "Could not save your order.");
+      setSavingOrder(false);
+      return;
+    }
+    setSavingOrder(false);
+    setPaymentAmount(amount);
+    setPaymentOpen(true);
+  }
+
+  const upiPaymentUrl = `upi://pay?pa=rjha892000roshan@okicici&pn=Sachin%20Jha&am=${paymentAmount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Table ${tableNumber} restaurant bill`)}`;
+
+  async function callStaff() {
+    setWaiterCalled(true);
+    try { await fetch("/api/customers", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "alert", restaurantId, table: tableNumber }) }); }
+    finally { window.setTimeout(() => setWaiterCalled(false), 5000); }
+  }
+
+  async function sendFeedback() {
+    const response = await fetch("/api/customers", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "review", restaurantId, table: tableNumber, rating: feedbackRating, message: feedbackMessage }) });
+    const result = await response.json();
+    if (!response.ok) { setOrderError(result.error || "Could not save feedback."); return; }
+    setFeedbackSaved(true);
   }
 
   function browseMoreDishes() {
@@ -119,6 +149,8 @@ export default function GuestOrderPage() {
         <div className="guest-table-label"><span className="open-dot" /> DINING IN <i>·</i> TABLE {tableNumber}</div>
         <button className="guest-cart-button" onClick={() => setCartOpen(true)} aria-label={`Open cart, ${itemCount} items`}><span>My order</span><span className="guest-cart-count">{itemCount}</span></button>
       </header>
+
+      {!identityReady && <div className="guest-modal-backdrop identity-backdrop"><section className="checkout-success identity-modal" role="dialog" aria-modal="true" aria-labelledby="identity-heading"><span className="guest-section-eyebrow">WELCOME TO {activeRestaurant.name.toUpperCase()}</span><h2 id="identity-heading">A name for your table<span>.</span></h2><p>Share your name and mobile number so we can keep your visit and order history together.</p><label>Your name<input autoComplete="name" value={guest.name} onChange={(event) => setGuest((current) => ({ ...current, name: event.target.value }))} placeholder="Full name" maxLength={100} /></label><label>Mobile number<input autoComplete="tel" inputMode="tel" value={guest.phone} onChange={(event) => setGuest((current) => ({ ...current, phone: event.target.value }))} placeholder="10 digit mobile number" maxLength={16} /></label>{orderError && <p className="identity-error">{orderError}</p>}<button className="guest-primary-button" onClick={() => { if (guest.name.trim().length < 2 || guest.phone.replace(/\D/g, "").length < 10) { setOrderError("Enter your name and a valid 10 digit mobile number."); return; } setGuest({ name: guest.name.trim(), phone: guest.phone.trim() }); setIdentityReady(true); setOrderError(""); }}>Continue to menu <span>→</span></button><small>Your number is used to match your visits at this restaurant.</small></section></div>}
 
       <section className="guest-hero" id="top">
         <div className="guest-hero-art"><div className="hero-art-circle" /><span className="hero-art-sun" /><span className="hero-art-flower">✿</span><span className="hero-art-leaf">⌁</span><span className="hero-art-leaf leaf-two">⌁</span><span className="hero-art-caption">made with a little love</span></div>
@@ -155,7 +187,7 @@ export default function GuestOrderPage() {
 
       <footer className="guest-footer"><a className="guest-brand" href="#top"><span className="guest-brand-mark">{activeRestaurant.name.slice(0, 1).toLowerCase()}.</span><span>{activeRestaurant.name}</span></a><span>Thoughtful food, made with love. <i>♥</i></span><button onClick={() => setWaiterCalled(true)}>Need a hand? Just ask <span>→</span></button></footer>
 
-      <button className="waiter-fab" onClick={() => { setWaiterCalled(true); window.setTimeout(() => setWaiterCalled(false), 3500); }}><span>✿</span>{waiterCalled ? "On the way!" : "Call your server"}</button>
+      <button className="waiter-fab" onClick={callStaff}><span>✿</span>{waiterCalled ? "Request sent!" : "Call your server"}</button>
       {itemCount > 0 && <button className="mobile-order-bar" onClick={() => setCartOpen(true)}><span>View your order · {itemCount} item{itemCount === 1 ? "" : "s"}</span><strong>{money(subtotal)}</strong></button>}
 
       {selectedItem && <div className="guest-modal-backdrop" onClick={() => setSelectedItem(null)}><section className="customize-modal" role="dialog" aria-modal="true" aria-labelledby="customize-heading" onClick={(event) => event.stopPropagation()}>
@@ -167,11 +199,12 @@ export default function GuestOrderPage() {
       </section></div>}
 
       {cartOpen && <div className="guest-modal-backdrop" onClick={() => setCartOpen(false)}><section className="cart-modal" role="dialog" aria-modal="true" aria-labelledby="cart-heading" onClick={(event) => event.stopPropagation()}>
-        <button className="guest-modal-close" onClick={() => setCartOpen(false)} aria-label="Close"><span>×</span></button><span className="guest-section-eyebrow">A LITTLE SOMETHING DELICIOUS</span><h2 id="cart-heading">Your order<span>.</span></h2><p className="cart-table-note"><span className="open-dot" /> DINING IN · TABLE {tableNumber}</p>
-        {cart.length === 0 ? <div className="cart-empty"><span>🍋</span><strong>Your table is ready for something lovely.</strong><p>Take a peek at the menu and add a favorite.</p><button onClick={() => setCartOpen(false)}>Back to the menu</button></div> : <><div className="cart-lines">{cart.map((line, index) => <article className="cart-line" key={`${line.item.id}-${index}`}><span>{line.item.emoji}</span><div><strong>{line.item.name}</strong><small>{line.portion} portion · {money(line.item.price * (line.portion === "Half" ? .6 : 1))}{line.options.length ? ` · ${line.options.join(", ")}` : ""}{line.note ? ` · Note: ${line.note}` : ""}</small></div><div className="quantity-control"><button onClick={() => updateQuantity(index, -1)} aria-label="Remove one">−</button><span>{line.quantity}</span><button onClick={() => updateQuantity(index, 1)} aria-label="Add one">+</button></div></article>)}</div><div className="cart-summary"><button className="cart-add-dishes" onClick={browseMoreDishes}>＋ Add more dishes</button><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div><div><span>Hospitality & tax</span><span>{money(subtotal * 0.085)}</span></div><div className="payment-choice"><span>How are you paying?</span><div>{(["Full", "Split"] as const).map((mode) => <button key={mode} className={paymentMode === mode ? "payment-choice-active" : ""} onClick={() => setPaymentMode(mode)}>{mode === "Full" ? "All together" : "Split bill"}</button>)}</div></div>{paymentMode === "Split" && <label className="split-count-control"><span>Split between</span><span><input type="number" min={2} max={100} value={splitCount} onChange={(event) => { const count = Number(event.target.value); if (Number.isInteger(count) && count >= 2 && count <= 100) setSplitCount(count); }} /> people</span></label>}<div className="tip-choice"><span>Leave a little tip? <small>Optional</small></span><div>{[0, 10, 15, 20].map((tip) => <button key={tip} className={tipKind === "percent" && tipValue === tip ? "tip-active" : ""} onClick={() => { setTipKind("percent"); setTipValue(tip); }}>{tip === 0 ? "No tip" : `${tip}%`}</button>)}</div><label className="custom-tip-input"><span>Custom %</span><input type="number" min={0} max={100} step="any" value={tipKind === "percent" && ![0, 10, 15, 20].includes(tipValue) ? tipValue : ""} placeholder="%" onChange={(event) => { setTipKind("percent"); setTipValue(Math.max(0, Number(event.target.value) || 0)); }} /></label><label className="custom-tip-input"><span>Custom amount</span><input type="number" min={0} step="0.01" value={tipKind === "amount" ? tipValue || "" : ""} placeholder="$" onChange={(event) => { setTipKind("amount"); setTipValue(Math.max(0, Number(event.target.value) || 0)); }} /></label></div><div className="cart-total"><span>{paymentMode === "Split" ? `Each person's share (${splitCount})` : "Estimated total"}</span><strong>{money(estimatedTotal / (paymentMode === "Split" ? splitCount : 1))}</strong></div><button onClick={finishCheckout}>Pay at the table <span>{paymentMode === "Split" ? `Your share · ${money(estimatedTotal / splitCount)}` : "Continue"} →</span></button><small>Demo checkout only — no payment will be taken.</small></div></>}
+        <button className="guest-modal-close" onClick={() => setCartOpen(false)} aria-label="Close"><span>×</span></button><span className="guest-section-eyebrow">A LITTLE SOMETHING DELICIOUS</span><h2 id="cart-heading">Your order<span>.</span></h2><p className="cart-table-note"><span className="open-dot" /> DINING IN · TABLE {tableNumber} · {guest.name}</p>
+        {cart.length === 0 ? <div className="cart-empty"><span>🍋</span><strong>Your table is ready for something lovely.</strong><p>Take a peek at the menu and add a favorite.</p><button onClick={() => setCartOpen(false)}>Back to the menu</button></div> : <><div className="cart-lines">{cart.map((line, index) => <article className="cart-line" key={`${line.item.id}-${index}`}><span>{line.item.emoji}</span><div><strong>{line.item.name}</strong><small>{line.portion} portion · {money(line.item.price * (line.portion === "Half" ? .6 : 1))}{line.options.length ? ` · ${line.options.join(", ")}` : ""}{line.note ? ` · Note: ${line.note}` : ""}</small></div><div className="quantity-control"><button onClick={() => updateQuantity(index, -1)} aria-label="Remove one">−</button><span>{line.quantity}</span><button onClick={() => updateQuantity(index, 1)} aria-label="Add one">+</button></div></article>)}</div><div className="cart-summary"><button className="cart-add-dishes" onClick={browseMoreDishes}>＋ Add more dishes</button><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div><div><span>Hospitality & tax</span><span>{money(subtotal * 0.085)}</span></div><div className="payment-choice"><span>How are you paying?</span><div>{(["Full", "Split"] as const).map((mode) => <button key={mode} className={paymentMode === mode ? "payment-choice-active" : ""} onClick={() => setPaymentMode(mode)}>{mode === "Full" ? "All together" : "Split bill"}</button>)}</div></div>{paymentMode === "Split" && <label className="split-count-control"><span>Split between</span><span><input type="number" min={2} max={100} value={splitCount} onChange={(event) => { const count = Number(event.target.value); if (Number.isInteger(count) && count >= 2 && count <= 100) setSplitCount(count); }} /> people</span></label>}<div className="tip-choice"><span>Leave a little tip? <small>Optional</small></span><div>{[0, 10, 15, 20].map((tip) => <button key={tip} className={tipKind === "percent" && tipValue === tip ? "tip-active" : ""} onClick={() => { setTipKind("percent"); setTipValue(tip); }}>{tip === 0 ? "No tip" : `${tip}%`}</button>)}</div><label className="custom-tip-input"><span>Custom %</span><input type="number" min={0} max={100} step="any" value={tipKind === "percent" && ![0, 10, 15, 20].includes(tipValue) ? tipValue : ""} placeholder="%" onChange={(event) => { setTipKind("percent"); setTipValue(Math.max(0, Number(event.target.value) || 0)); }} /></label><label className="custom-tip-input"><span>Custom amount</span><input type="number" min={0} step="0.01" value={tipKind === "amount" ? tipValue || "" : ""} placeholder="$" onChange={(event) => { setTipKind("amount"); setTipValue(Math.max(0, Number(event.target.value) || 0)); }} /></label></div><div className="cart-total"><span>{paymentMode === "Split" ? `Each person's share (${splitCount})` : "Estimated total"}</span><strong>{money(estimatedTotal / (paymentMode === "Split" ? splitCount : 1))}</strong></div>{orderError && <p className="identity-error">{orderError}</p>}<button disabled={savingOrder} onClick={finishCheckout}>{savingOrder ? "Saving your order…" : "Pay at the table"} <span>{paymentMode === "Split" ? `Your share · ${money(estimatedTotal / splitCount)}` : "Continue"} →</span></button><small>Scan the UPI QR or open your UPI app. Payment is sent directly to the displayed UPI ID.</small></div></>}
       </section></div>}
 
-      {checkoutDone && <div className="guest-modal-backdrop"><section className="checkout-success" role="dialog" aria-modal="true" aria-labelledby="checkout-heading"><span className="success-flower">✿</span><span className="guest-section-eyebrow">THAT WAS EASY</span><h2 id="checkout-heading">Thank you, lovely.</h2><p>Your demo order has been sent to the kitchen. Your receipt is ready whenever you are.</p><div className="receipt-detail"><span>Table</span><strong>08</strong><span>Payment</span><strong>Pay at the table</strong></div><button className="guest-primary-button" onClick={() => setCheckoutDone(false)}>Back to the menu <span>Done</span></button></section></div>}
+      {paymentOpen && <div className="guest-modal-backdrop" onClick={() => setPaymentOpen(false)}><section className="checkout-success payment-modal" role="dialog" aria-modal="true" aria-labelledby="payment-heading" onClick={(event) => event.stopPropagation()}><button className="guest-modal-close" onClick={() => setPaymentOpen(false)} aria-label="Close payment"><span>×</span></button><span className="guest-section-eyebrow">ORDER CONFIRMED · TABLE {tableNumber}</span><h2 id="payment-heading">Your order is in.</h2><p>Order #{orderId.slice(-6).toUpperCase()} · Kitchen estimate: about 20 minutes. Your order has been sent to the kitchen display.</p><div className="receipt-detail"><span>Guest</span><strong>{guest.name}</strong><span>Table</span><strong>{tableNumber}</strong><span>Estimated total</span><strong>{money(estimatedTotal)}</strong><span>Payment</span><strong>Due at table</strong></div><strong>Pay {money(paymentAmount)} online</strong><img className="upi-payment-qr" src="/upi-payment-qr.png" alt="UPI payment QR" /><strong className="upi-id">rjha892000roshan@okicici</strong><a className="guest-primary-button upi-pay-link" href={upiPaymentUrl}>Open UPI app <span>Pay {money(paymentAmount)} →</span></a><p className="payment-note">UPI payment is not verified by this website. You can pay staff at the table instead.</p><button className="receipt-back-button" onClick={() => window.print()}>Print bill / receipt</button><button className="receipt-back-button" onClick={() => { setPaymentOpen(false); setFeedbackOpen(true); }}>Leave feedback</button><button className="receipt-back-button" onClick={() => setPaymentOpen(false)}>Done</button></section></div>}
+      {feedbackOpen && <div className="guest-modal-backdrop" onClick={() => setFeedbackOpen(false)}><section className="checkout-success payment-modal" role="dialog" aria-modal="true" aria-labelledby="feedback-heading" onClick={(event) => event.stopPropagation()}><button className="guest-modal-close" onClick={() => setFeedbackOpen(false)} aria-label="Close feedback"><span>×</span></button><span className="guest-section-eyebrow">THANK YOU FOR DINING WITH US</span><h2 id="feedback-heading">How was your visit?</h2>{feedbackSaved ? <p>Your feedback has been saved. Thank you!</p> : <><div aria-label="Rating" style={{ display: "flex", gap: 8 }}>{[1,2,3,4,5].map((rating) => <button key={rating} aria-label={`${rating} stars`} onClick={() => setFeedbackRating(rating)} style={{ border: 0, background: "transparent", color: rating <= feedbackRating ? "#d38b65" : "#bbb", fontSize: 28, cursor: "pointer" }}>★</button>)}</div><textarea rows={4} maxLength={1000} value={feedbackMessage} onChange={(event) => setFeedbackMessage(event.target.value)} placeholder="Tell us about your experience" />{orderError && <p>{orderError}</p>}<button className="guest-primary-button" onClick={sendFeedback}>Send feedback <span>→</span></button><p>For a public Google review, ask the restaurant to add its Google review link in settings.</p></>}</section></div>}
     </main>
   );
 }

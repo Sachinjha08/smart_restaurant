@@ -3,12 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
+import PlatformAdminPanel from "./platform-admin-panel";
 import {
   initialRestaurants,
   menuCategoryNames,
   readRestaurantSetups,
   saveRestaurantSetups,
   type MenuCategory,
+  type MenuItem,
   type RestaurantSetup,
 } from "./restaurant-data";
 
@@ -107,21 +109,19 @@ type Order = {
   items: string;
   total: number;
   time: string;
-  status: "Preparing" | "Ready" | "Served";
+  status: "Placed" | "Preparing" | "Ready" | "Served";
   initials: string;
 };
 
+type StoredCustomer = { id: string; name: string; phone: string; visitCount: number; lastVisitAt: string };
+type StoredOrder = { id: string; customerName: string; phone: string; table: string; total: number; paymentStatus: string; orderStatus: string; createdAt: string; items: { name: string; quantity: number }[] };
+type TableAlert = { id: string; table: string; createdAt: string };
+type GuestReview = { id: string; table: string; rating: number; message: string; createdAt: string };
+
 const configuredAppOrigin = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
 
-const initialOrders: Order[] = [
-  { id: "#1048", guest: "Olivia Rhye", table: "Table 08", items: "2 items · Margherita pizza, Lemonade", total: 32.5, time: "2 min ago", status: "Preparing", initials: "OR" },
-  { id: "#1047", guest: "Phoenix Baker", table: "Table 03", items: "3 items · Truffle pasta, Garlic bread +1", total: 48, time: "6 min ago", status: "Ready", initials: "PB" },
-  { id: "#1046", guest: "Lana Steiner", table: "Table 12", items: "1 item · Grilled salmon", total: 24, time: "9 min ago", status: "Preparing", initials: "LS" },
-  { id: "#1045", guest: "Demi Wilkinson", table: "Table 05", items: "4 items · Sunday roast, 2 drinks +1", total: 67.5, time: "12 min ago", status: "Served", initials: "DW" },
-];
-
-const navGroups = [
-  { label: "WORKSPACE", items: [{ label: "Overview", icon: "grid" }, { label: "Orders", icon: "receipt", badge: "8" }, { label: "Kitchen display", icon: "chef", badge: "3" }, { label: "Menu", icon: "menu" }, { label: "Tables & QR", icon: "table" }] },
+const navGroups: { label: string; items: { label: string; icon: string; badge?: string }[] }[] = [
+  { label: "WORKSPACE", items: [{ label: "Overview", icon: "grid" }, { label: "Orders", icon: "receipt" }, { label: "Kitchen display", icon: "chef" }, { label: "Menu", icon: "menu" }, { label: "Tables & QR", icon: "table" }] },
   { label: "MANAGEMENT", items: [{ label: "Customers", icon: "users" }, { label: "Team", icon: "users" }, { label: "Payments", icon: "wallet" }, { label: "Reviews", icon: "star" }] },
 ];
 
@@ -146,48 +146,118 @@ const sectionCards: Record<string, { icon: IconName; title: string; subtitle: st
     { icon: "star", title: "Guest satisfaction", subtitle: "Average experience rating", metric: "4.9" },
   ],
   Team: [
-    { icon: "users", title: "On shift today", subtitle: "Across front of house and kitchen", metric: "8" },
-    { icon: "clock", title: "Hours this week", subtitle: "Team hours logged so far", metric: "124h" },
-    { icon: "check", title: "Shift coverage", subtitle: "Your schedule is looking good", metric: "100%" },
+    { icon: "users", title: "Team members", subtitle: "No staff records saved", metric: "0" },
+    { icon: "clock", title: "Hours this week", subtitle: "No shift records saved", metric: "—" },
+    { icon: "check", title: "Shift coverage", subtitle: "No schedule saved", metric: "—" },
   ],
   Payments: [
-    { icon: "wallet", title: "Today's revenue", subtitle: "Across all payment methods", metric: "$2,840" },
-    { icon: "receipt", title: "Average check", subtitle: "Per completed table", metric: "$42.60" },
-    { icon: "trend", title: "Tips collected", subtitle: "Your team will appreciate this", metric: "$386" },
+    { icon: "wallet", title: "Today's revenue", subtitle: "Verified payments only", metric: "₹0.00" },
+    { icon: "receipt", title: "Average check", subtitle: "Recorded orders only", metric: "₹0.00" },
+    { icon: "trend", title: "Tips collected", subtitle: "No verified tip records", metric: "—" },
   ],
   Reviews: [
-    { icon: "star", title: "Your rating", subtitle: "Based on 328 guest reviews", metric: "4.9 / 5" },
-    { icon: "users", title: "This month's reviews", subtitle: "A whole lot of love this month", metric: "48" },
-    { icon: "clock", title: "Need a reply", subtitle: "A personal reply goes a long way", metric: "3" },
-  ],
-  "Platform admin": [
-    { icon: "store", title: "Restaurants", subtitle: "Independent teams on Savor", metric: "24" },
-    { icon: "users", title: "Platform members", subtitle: "Restaurant owners and their teams", metric: "1,286" },
-    { icon: "trend", title: "Monthly revenue", subtitle: "Across your restaurant group", metric: "$48,290" },
+    { icon: "star", title: "Average rating", subtitle: "No guest reviews saved", metric: "—" },
+    { icon: "users", title: "Reviews", subtitle: "No guest reviews saved", metric: "0" },
+    { icon: "clock", title: "Need a reply", subtitle: "No guest reviews saved", metric: "0" },
   ],
 };
 
 function money(value: number) {
-  return `$${value.toFixed(2)}`;
+  return `₹${value.toFixed(2)}`;
+}
+
+function toDashboardOrder(order: StoredOrder): Order {
+  const createdAt = new Date(order.createdAt);
+  const minutes = Math.max(0, Math.floor((Date.now() - createdAt.getTime()) / 60000));
+  const time = minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} hr ago`;
+  const rawStatus = order.orderStatus.toLowerCase();
+  const status: Order["status"] = rawStatus === "ready" ? "Ready" : rawStatus === "served" ? "Served" : rawStatus === "preparing" ? "Preparing" : "Placed";
+  const itemCount = order.items.reduce((count, item) => count + item.quantity, 0);
+  const itemNames = order.items.map((item) => item.name).join(", ");
+  return {
+    id: `#${order.id.slice(-6).toUpperCase()}`,
+    guest: order.customerName,
+    table: `Table ${order.table}`,
+    items: `${itemCount} item${itemCount === 1 ? "" : "s"} · ${itemNames}`,
+    total: order.total,
+    time,
+    status,
+    initials: order.customerName.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase(),
+  };
+}
+
+function buildOrderPeriod(orders: StoredOrder[], range: string) {
+  const now = new Date();
+  const start = new Date(now);
+  const end = new Date(now);
+  const previousStart = new Date(now);
+  const previousEnd = new Date(now);
+  const monthRange = range.toLowerCase().includes("month");
+  if (range === "This week" || range === "Last week") {
+    const mondayOffset = (now.getDay() + 6) % 7;
+    start.setDate(now.getDate() - mondayOffset - (range === "Last week" ? 7 : 0));
+    start.setHours(0, 0, 0, 0);
+    end.setTime(start.getTime() + 7 * 24 * 60 * 60 * 1000 - 1);
+    previousStart.setTime(start.getTime() - 7 * 24 * 60 * 60 * 1000);
+    previousEnd.setTime(start.getTime() - 1);
+  } else if (range === "This month") {
+    start.setDate(1); start.setHours(0, 0, 0, 0);
+    previousStart.setMonth(start.getMonth() - 1, 1); previousStart.setHours(0, 0, 0, 0);
+    previousEnd.setTime(start.getTime() - 1);
+  } else {
+    start.setDate(1); start.setHours(0, 0, 0, 0); start.setMonth(start.getMonth() - 1);
+    end.setTime(new Date(now.getFullYear(), now.getMonth(), 1).getTime() - 1);
+    previousStart.setDate(1); previousStart.setHours(0, 0, 0, 0); previousStart.setMonth(start.getMonth() - 1);
+    previousEnd.setTime(start.getTime() - 1);
+  }
+  const current = orders.filter((order) => { const date = new Date(order.createdAt); return date >= start && date <= end; });
+  const previous = orders.filter((order) => { const date = new Date(order.createdAt); return date >= previousStart && date <= previousEnd; });
+  const total = current.reduce((sum, order) => sum + order.total, 0);
+  const previousTotal = previous.reduce((sum, order) => sum + order.total, 0);
+  const change = previousTotal > 0 ? `${total >= previousTotal ? "+" : ""}${((total - previousTotal) / previousTotal * 100).toFixed(1)}%` : "—";
+  const buckets = Array.from({ length: 7 }, () => 0);
+  const labels = monthRange ? ["1", "5", "10", "15", "20", "25", "30"] : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  for (const order of current) {
+    const date = new Date(order.createdAt);
+    const dayIndex = Math.floor((date.getTime() - start.getTime()) / (24 * 60 * 60 * 1000));
+    const index = monthRange ? Math.min(6, Math.floor((date.getDate() - 1) / 5)) : Math.min(6, Math.max(0, dayIndex));
+    if (index >= 0) buckets[index] += order.total;
+  }
+  const max = Math.max(...buckets);
+  const points = buckets.map((value, index) => `${Math.round(index / 6 * 640)} ${Math.round(145 - (max > 0 ? value / max * 118 : 0))}`);
+  const line = `M${points.join(" L")}`;
+  const fill = `${line} L640 160 L0 160Z`;
+  const maxIndex = buckets.indexOf(max);
+  return { total, count: current.length, previousTotal, change, comparison: previousTotal ? "vs. previous period" : "No previous-period data", labels, line, fill, pointX: Math.round(maxIndex / 6 * 640), pointY: Math.round(145 - (max > 0 ? max / max * 118 : 0)), tooltipAmount: max > 0 ? money(max) : "—", tooltipDate: labels[maxIndex], max, hasOrders: current.length > 0 };
 }
 
 export default function Home() {
   const [activePage, setActivePage] = useState("Overview");
-  const [orders, setOrders] = useState(initialOrders);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [orderFilter, setOrderFilter] = useState("All orders");
+  const [revenueRange, setRevenueRange] = useState("This week");
+  const [revenueRangeOpen, setRevenueRangeOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [notice, setNotice] = useState("");
-  const [showNewOrder, setShowNewOrder] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [restaurantSwitcherOpen, setRestaurantSwitcherOpen] = useState(false);
   const [showMenuModal, setShowMenuModal] = useState(false);
+  const [showMenuItemModal, setShowMenuItemModal] = useState(false);
   const [newMenuName, setNewMenuName] = useState("");
   const [newMenuCategories, setNewMenuCategories] = useState<MenuCategory[]>([...menuCategoryNames]);
+  const [newMenuItem, setNewMenuItem] = useState({ name: "", description: "", price: "", category: "Mains" as MenuCategory, emoji: "🍽️" });
   const [restaurants, setRestaurants] = useState(initialRestaurants);
   const [restaurantSetupLoaded, setRestaurantSetupLoaded] = useState(false);
   const [activeRestaurantId, setActiveRestaurantId] = useState(initialRestaurants[0].id);
   const [qrModal, setQrModal] = useState<string | null>(null);
+  const [storedCustomers, setStoredCustomers] = useState<StoredCustomer[]>([]);
+  const [storedOrders, setStoredOrders] = useState<StoredOrder[]>([]);
+  const [tableAlerts, setTableAlerts] = useState<TableAlert[]>([]);
+  const [customerLoadError, setCustomerLoadError] = useState("");
+  const [restaurantEmail, setRestaurantEmail] = useState("hello@bloomandbirch.com");
+  const [restaurantPhone, setRestaurantPhone] = useState("+1 (555) 012-3456");
+  const [settingsSaving, setSettingsSaving] = useState(false);
   const [appOrigin, setAppOrigin] = useState(configuredAppOrigin ?? "");
   const qrCodeRefs = useRef<Record<string, SVGSVGElement | null>>({});
 
@@ -208,6 +278,32 @@ export default function Home() {
   useEffect(() => {
     if (restaurantSetupLoaded) saveRestaurantSetups(restaurants);
   }, [restaurantSetupLoaded, restaurants]);
+  useEffect(() => {
+    if (!["Overview", "Orders", "Kitchen display", "Customers", "Payments"].includes(activePage)) return;
+    let cancelled = false;
+    const load = () => fetch(`/api/customers?restaurant=${encodeURIComponent(activeRestaurantId)}`)
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not load restaurant data.");
+        if (!cancelled) { setStoredCustomers(result.customers); setStoredOrders(result.orders); setOrders(result.orders.map(toDashboardOrder)); setTableAlerts(result.alerts ?? []); setCustomerLoadError(""); }
+      })
+      .catch((error) => { if (!cancelled) setCustomerLoadError(error instanceof Error ? error.message : "Could not load restaurant data."); });
+    load();
+    const refresh = window.setInterval(load, 5000);
+    return () => { cancelled = true; window.clearInterval(refresh); };
+  }, [activePage, activeRestaurantId]);
+  useEffect(() => {
+    if (activePage !== "Restaurant settings") return;
+    let cancelled = false;
+    fetch(`/api/restaurant-settings?restaurant=${encodeURIComponent(activeRestaurantId)}`)
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not load restaurant settings.");
+        if (!cancelled) { setRestaurantEmail(result.email); setRestaurantPhone(result.phone); }
+      })
+      .catch((error) => { if (!cancelled) setNotice(error instanceof Error ? error.message : "Could not load restaurant settings."); });
+    return () => { cancelled = true; };
+  }, [activePage, activeRestaurantId]);
 
   const activeRestaurant =
     restaurants.find((restaurant) => restaurant.id === activeRestaurantId) ?? restaurants[0];
@@ -259,6 +355,27 @@ export default function Home() {
     setNotice(`${menu.name} menu removed from ${activeRestaurant.name}.`);
   }
 
+  function addMenuItem() {
+    const name = newMenuItem.name.trim();
+    const price = Number(newMenuItem.price);
+    if (!name || !newMenuItem.description.trim() || !Number.isFinite(price) || price <= 0) {
+      setNotice("Enter a food name, description, and valid price.");
+      return;
+    }
+    const item: MenuItem = {
+      id: Date.now(),
+      name,
+      description: newMenuItem.description.trim(),
+      price,
+      category: newMenuItem.category,
+      emoji: newMenuItem.emoji || "🍽️",
+    };
+    updateActiveRestaurant((restaurant) => ({ ...restaurant, items: [...(restaurant.items ?? []), item] }));
+    setShowMenuItemModal(false);
+    setNewMenuItem({ name: "", description: "", price: "", category: "Mains", emoji: "🍽️" });
+    setNotice(`${name} added to ${activeRestaurant.name}'s menu.`);
+  }
+
   const filteredOrders = useMemo(() => {
     const query = search.trim().toLowerCase();
     return orders.filter((order) => {
@@ -268,17 +385,29 @@ export default function Home() {
     });
   }, [orders, orderFilter, search]);
 
-  function advanceOrder(orderId: string) {
+  async function advanceOrder(orderId: string) {
     const order = orders.find((current) => current.id === orderId);
     if (!order) return;
     const nextStatus: Order["status"] =
-      order.status === "Preparing" ? "Ready" : order.status === "Ready" ? "Served" : "Served";
+      order.status === "Placed" ? "Preparing" : order.status === "Preparing" ? "Ready" : order.status === "Ready" ? "Served" : "Served";
+    const storedOrder = storedOrders.find((current) => `#${current.id.slice(-6).toUpperCase()}` === orderId);
+    if (!storedOrder) return;
+    try {
+      const response = await fetch("/api/customers", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orderId: storedOrder.id, status: nextStatus.toLowerCase() }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not update order status.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not update order status.");
+      window.setTimeout(() => setNotice(""), 3000);
+      return;
+    }
     setOrders((current) =>
       current.map((order) => {
         if (order.id !== orderId) return order;
         return { ...order, status: nextStatus };
       }),
     );
+    setStoredOrders((current) => current.map((item) => item.id === storedOrder.id ? { ...item, orderStatus: nextStatus.toLowerCase() } : item));
     setNotice(`${order.id} marked ${nextStatus.toLowerCase()}.`);
     window.setTimeout(() => setNotice(""), 2600);
   }
@@ -286,6 +415,25 @@ export default function Home() {
   function visitPage(page: string) {
     setActivePage(page);
     setMobileNavOpen(false);
+  }
+
+  async function saveRestaurantSettings() {
+    if (settingsSaving) return;
+    setSettingsSaving(true);
+    try {
+      const response = await fetch("/api/restaurant-settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ restaurantId: activeRestaurantId, email: restaurantEmail, phone: restaurantPhone }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not save restaurant settings.");
+      setNotice("Restaurant email and phone saved permanently.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not save restaurant settings.");
+    } finally {
+      setSettingsSaving(false);
+    }
   }
 
   function downloadQrCode(tableNumber: string) {
@@ -327,12 +475,21 @@ export default function Home() {
   }
 
   const isOrdersPage = activePage === "Orders" || activePage === "Kitchen display";
+  const todayOrders = storedOrders.filter((order) => new Date(order.createdAt).toDateString() === new Date().toDateString());
+  const todayOrderValue = todayOrders.reduce((sum, order) => sum + order.total, 0);
+  const averageOrderValue = todayOrders.length ? todayOrderValue / todayOrders.length : 0;
   const statCards = activePage === "Overview" ? [
-    { label: "Today's revenue", value: "$2,840", change: "+12.8%", note: "vs. yesterday", icon: "wallet" as IconName, tint: "peach" },
-    { label: "Orders today", value: "68", change: "+8.2%", note: "vs. yesterday", icon: "receipt" as IconName, tint: "lavender" },
-    { label: "Avg. order value", value: "$42.60", change: "+4.3%", note: "vs. yesterday", icon: "trend" as IconName, tint: "mint" },
-    { label: "Table occupancy", value: "76%", change: "18 of 24", note: "tables occupied", icon: "table" as IconName, tint: "butter" },
+    { label: "Unverified order value", value: money(todayOrderValue), change: "", note: "Payment not confirmed", icon: "wallet" as IconName, tint: "peach" },
+    { label: "Orders today", value: String(todayOrders.length), change: "", note: "Saved guest orders", icon: "receipt" as IconName, tint: "lavender" },
+    { label: "Average order", value: money(averageOrderValue), change: "", note: "Saved guest orders", icon: "trend" as IconName, tint: "mint" },
+    { label: "Table sessions", value: "—", change: "", note: "No live session data", icon: "table" as IconName, tint: "butter" },
   ] : null;
+  const selectedRevenue = buildOrderPeriod(storedOrders, revenueRange);
+  const popularItems = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const order of storedOrders) for (const item of order.items) counts.set(item.name, (counts.get(item.name) ?? 0) + item.quantity);
+    return Array.from(counts.entries()).sort((left, right) => right[1] - left[1]).slice(0, 3);
+  }, [storedOrders]);
 
   return (
     <main className="app-shell">
@@ -342,12 +499,14 @@ export default function Home() {
           <span className="brand-mark"><span /><span /><span /><span /></span>
           <span className="brand-name">savor<span>.</span></span>
         </a>
-        <button className="restaurant-switcher" aria-expanded={restaurantSwitcherOpen} onClick={() => setRestaurantSwitcherOpen((open) => !open)}>
-          <span className="restaurant-avatar">{activeRestaurant.name.slice(0, 1)}</span>
-          <span className="restaurant-copy"><strong>{activeRestaurant.name}</strong><small>{activeRestaurant.location}</small></span>
-          <Icon name="chevronDown" size={16} />
-        </button>
-        {restaurantSwitcherOpen && <div className="restaurant-switcher-menu">{restaurants.map((restaurant) => <button key={restaurant.id} className={restaurant.id === activeRestaurantId ? "restaurant-option-active" : ""} onClick={() => { setActiveRestaurantId(restaurant.id); setRestaurantSwitcherOpen(false); }}><strong>{restaurant.name}</strong><span>{restaurant.location}</span></button>)}</div>}
+        <div className="restaurant-switcher-wrap">
+          <button className="restaurant-switcher" aria-expanded={restaurantSwitcherOpen} aria-haspopup="listbox" onClick={() => setRestaurantSwitcherOpen((open) => !open)}>
+            <span className="restaurant-avatar">{activeRestaurant.name.slice(0, 1)}</span>
+            <span className="restaurant-copy"><strong>{activeRestaurant.name}</strong><small>{activeRestaurant.location}</small></span>
+            <Icon name="chevronDown" size={16} />
+          </button>
+          {restaurantSwitcherOpen && <div className="restaurant-switcher-menu" role="listbox" aria-label="Choose restaurant">{restaurants.map((restaurant) => <button type="button" role="option" aria-selected={restaurant.id === activeRestaurantId} key={restaurant.id} className={restaurant.id === activeRestaurantId ? "restaurant-option-active" : ""} onClick={() => { setActiveRestaurantId(restaurant.id); setRestaurantSwitcherOpen(false); }}><strong>{restaurant.name}</strong><span>{restaurant.location}</span></button>)}</div>}
+        </div>
 
         <nav className="sidebar-nav" aria-label="Main navigation">
           {renderNavigation()}
@@ -367,8 +526,8 @@ export default function Home() {
             <span className="upgrade-decoration deco-one" /><span className="upgrade-decoration deco-two" />
           </div>
           <button className="profile-button" onClick={() => setNotice("Account menu opened.")}>
-            <span className="profile-avatar">JD</span>
-            <span className="profile-copy"><strong>Jamie Davis</strong><small>Restaurant owner</small></span>
+            <span className="profile-avatar">{activeRestaurant.name.slice(0, 2).toUpperCase()}</span>
+            <span className="profile-copy"><strong>{activeRestaurant.name}</strong><small>Restaurant workspace</small></span>
             <Icon name="more" size={18} />
           </button>
         </div>
@@ -377,7 +536,7 @@ export default function Home() {
       <section className="main-panel">
         <header className="topbar">
           <button className="mobile-menu" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)}><span /><span /><span /></button>
-          <div className="breadcrumb"><span>Bloom & Birch</span><Icon name="chevron" size={15} /><strong>{activePage}</strong></div>
+          <div className="breadcrumb"><span>{activeRestaurant.name}</span><Icon name="chevron" size={15} /><strong>{activePage}</strong></div>
           <div className="topbar-actions">
             <label className="search-box">
               <Icon name="search" size={17} />
@@ -391,7 +550,7 @@ export default function Home() {
               </button>
               {showNotifications && <div className="notification-popover"><strong>You’re all caught up ✨</strong><p>We’ll let you know when something needs your attention.</p></div>}
             </div>
-            <div className="topbar-avatar">JD</div>
+            <div className="topbar-avatar" aria-label={activeRestaurant.name}>{activeRestaurant.name.slice(0, 2).toUpperCase()}</div>
           </div>
         </header>
 
@@ -399,12 +558,11 @@ export default function Home() {
           <div className="welcome-row">
             <div>
               <div className="eyebrow"><span className="open-dot" /> YOUR RESTAURANT, AT A GLANCE</div>
-              <h1>{activePage === "Overview" ? <>Good morning, Jamie <span className="wave">✳</span></> : activePage}</h1>
+              <h1>{activePage}</h1>
               <p className="page-subtitle">{pageDescriptions[activePage] ?? "One happy restaurant, all in one place."}</p>
             </div>
             <div className="welcome-actions">
-              <button className="secondary-button date-button"><Icon name="calendar" size={16} /><span>Today, Oct 24</span><Icon name="chevronDown" size={15} /></button>
-              <button className="primary-button" onClick={() => setShowNewOrder(true)}><Icon name="plus" size={17} /><span>New order</span></button>
+              <span className="secondary-button date-button"><Icon name="calendar" size={16} /><span>{new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span></span>
             </div>
           </div>
 
@@ -414,7 +572,7 @@ export default function Home() {
                 <article className={`stat-card stat-${card.tint}`} key={card.label}>
                   <div className="stat-top"><span className={`stat-icon icon-${card.tint}`}><Icon name={card.icon} size={19} /></span><button aria-label={`More about ${card.label}`} className="subtle-more"><Icon name="more" size={18} /></button></div>
                   <p className="stat-label">{card.label}</p>
-                  <div className="stat-value-row"><strong>{card.value}</strong>{index !== 3 && <span className="stat-change"><Icon name="trend" size={13} /> {card.change}</span>}</div>
+                  <div className="stat-value-row"><strong>{card.value}</strong>{card.change && <span className="stat-change"><Icon name="trend" size={13} /> {card.change}</span>}</div>
                   <p className="stat-note">{index === 3 ? <><span className="occupancy-dots"><i /><i /><i /><i /><i /></span>{card.note}</> : <>{card.note}</>}</p>
                 </article>
               ))}
@@ -426,33 +584,29 @@ export default function Home() {
               <div className="content-grid">
                 <section className="panel revenue-panel">
                   <div className="panel-header">
-                    <div><h2>A good day, so far</h2><p>Your revenue is looking lovely.</p></div>
-                    <button className="select-button" onClick={() => setNotice("Showing revenue for this week.")}>This week <Icon name="chevronDown" size={15} /></button>
+                    <div><h2>Order activity</h2><p>Recorded order totals; payment is not verified here.</p></div>
+                    <div className="range-picker"><button className="select-button" aria-expanded={revenueRangeOpen} aria-haspopup="listbox" onClick={() => setRevenueRangeOpen((open) => !open)}>{revenueRange} <Icon name="chevronDown" size={15} /></button>{revenueRangeOpen && <div className="range-menu" role="listbox" aria-label="Order period">{["This week", "Last week", "This month", "Last month"].map((range) => <button type="button" role="option" aria-selected={revenueRange === range} className={revenueRange === range ? "range-option-active" : ""} key={range} onClick={() => { setRevenueRange(range); setRevenueRangeOpen(false); }}>{range}</button>)}</div>}</div>
                   </div>
-                  <div className="revenue-summary"><strong>$18,240</strong><span className="positive-pill"><Icon name="trend" size={13} /> 12.8%</span><small>vs. last week</small></div>
-                  <div className="chart" role="img" aria-label="Weekly revenue chart, highest on Saturday">
-                    <div className="chart-y-labels"><span>$5k</span><span>$3.5k</span><span>$2k</span><span>$0</span></div>
+                  <div className="revenue-summary"><strong>{money(selectedRevenue.total)}</strong>{selectedRevenue.previousTotal > 0 && <span className="positive-pill"><Icon name="trend" size={13} /> {selectedRevenue.change}</span>}<small>{selectedRevenue.comparison}</small></div>
+                  {!selectedRevenue.hasOrders ? <div className="chart-empty">No recorded orders for this period.</div> : <div className="chart" role="img" aria-label={`${revenueRange} recorded order total ${money(selectedRevenue.total)}`}>
+                    <div className="chart-y-labels"><span>{money(selectedRevenue.max)}</span><span>{money(selectedRevenue.max * .66)}</span><span>{money(selectedRevenue.max * .33)}</span><span>₹0</span></div>
                     <div className="chart-plot">
                       <div className="chart-lines"><span /><span /><span /><span /></div>
                       <svg className="chart-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-hidden="true">
                         <defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#f4a779" stopOpacity=".25" /><stop offset="100%" stopColor="#f4a779" stopOpacity="0" /></linearGradient></defs>
-                        <path d="M0 119 C32 112 39 88 78 94 S129 111 160 83 S215 79 242 91 S298 106 321 69 S376 76 402 58 S462 88 482 48 S535 45 562 62 S611 26 640 20 L640 160 L0 160Z" fill="url(#chartFill)" />
-                        <path d="M0 119 C32 112 39 88 78 94 S129 111 160 83 S215 79 242 91 S298 106 321 69 S376 76 402 58 S462 88 482 48 S535 45 562 62 S611 26 640 20" fill="none" stroke="#de8f61" strokeWidth="3" vectorEffect="non-scaling-stroke" strokeLinecap="round" />
-                        <circle cx="562" cy="62" r="5" fill="#fff" stroke="#de8f61" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+                        <path d={selectedRevenue.fill} fill="url(#chartFill)" />
+                        <path d={selectedRevenue.line} fill="none" stroke="#de8f61" strokeWidth="3" vectorEffect="non-scaling-stroke" strokeLinecap="round" />
+                        <circle cx={selectedRevenue.pointX} cy={selectedRevenue.pointY} r="5" fill="#fff" stroke="#de8f61" strokeWidth="3" vectorEffect="non-scaling-stroke" />
                       </svg>
-                      <div className="chart-tooltip"><strong>$3,680</strong><span>Saturday, Oct 19</span></div>
-                      <div className="chart-x-labels"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+                      <div className="chart-tooltip"><strong>{selectedRevenue.tooltipAmount}</strong><span>{selectedRevenue.tooltipDate}</span></div>
+                      <div className="chart-x-labels">{selectedRevenue.labels.map((label, index) => <span key={`${label}-${index}`}>{label}</span>)}</div>
                     </div>
-                  </div>
+                  </div>}
                 </section>
 
                 <section className="panel table-panel">
-                  <div className="panel-header"><div><h2>At a glance</h2><p>All set for a lovely service.</p></div><button className="subtle-more" aria-label="More table options"><Icon name="more" /></button></div>
-                  <div className="table-visual">
-                    <div className="table-center"><div className="table-center-ring"><span>76%</span><small>occupied</small></div></div>
-                    <span className="mini-table mt-1 occupied"><i />01</span><span className="mini-table mt-2"><i />02</span><span className="mini-table mt-3 occupied"><i />03</span><span className="mini-table mt-4 occupied"><i />04</span><span className="mini-table mt-5"><i />05</span><span className="mini-table mt-6 occupied"><i />06</span><span className="mini-table mt-7"><i />07</span><span className="mini-table mt-8 occupied"><i />08</span>
-                  </div>
-                  <div className="table-legend"><span><i className="legend-occupied" />Occupied <strong>18</strong></span><span><i className="legend-free" />Available <strong>6</strong></span></div>
+                  <div className="panel-header"><div><h2>Table activity</h2><p>{activeRestaurant.tableCount} configured tables</p></div></div>
+                  <div className="table-empty-state"><Icon name="table" size={25} /><strong>No live table-session data</strong><span>Occupancy appears here when table sessions are tracked.</span></div>
                   <button className="text-link" onClick={() => visitPage("Tables & QR")}>View floor plan <Icon name="arrow" size={15} /></button>
                 </section>
               </div>
@@ -460,7 +614,7 @@ export default function Home() {
               <div className="bottom-grid">
                 <section className="panel orders-panel">
                   <div className="panel-header orders-header">
-                    <div><div className="heading-with-count"><h2>Recent orders</h2><span className="count-pill">8</span></div><p>A little peek at the latest.</p></div>
+                    <div><div className="heading-with-count"><h2>Recent orders</h2><span className="count-pill">{orders.length}</span></div><p>Saved guest orders.</p></div>
                     <button className="text-link" onClick={() => visitPage("Orders")}>All orders <Icon name="arrow" size={15} /></button>
                   </div>
                   <div className="order-list">
@@ -473,16 +627,13 @@ export default function Home() {
                         <span className="order-time"><Icon name="clock" size={13} />{order.time}</span>
                       </div>
                     ))}
+                    {orders.length === 0 && <div className="empty-state"><strong>No saved orders</strong><p>Orders placed from a table will appear here.</p></div>}
                   </div>
                 </section>
                 <section className="panel popular-panel">
-                  <div className="panel-header"><div><h2>Little crowd favorites</h2><p>Your most-loved dishes today.</p></div><button className="subtle-more" aria-label="More popular items"><Icon name="more" /></button></div>
-                  <div className="popular-list">
-                    <div className="popular-item"><span className="dish-emoji dish-pizza">🍕</span><div className="dish-copy"><strong>Garden Margherita</strong><span>Wood-fired · Main</span></div><strong className="dish-count">24 <small>sold</small></strong></div>
-                    <div className="popular-item"><span className="dish-emoji dish-pasta">🍝</span><div className="dish-copy"><strong>Sunday Truffle Pasta</strong><span>House favorite · Main</span></div><strong className="dish-count">18 <small>sold</small></strong></div>
-                    <div className="popular-item"><span className="dish-emoji dish-cake">🍰</span><div className="dish-copy"><strong>Honeycomb Cheesecake</strong><span>A little something sweet</span></div><strong className="dish-count">16 <small>sold</small></strong></div>
-                  </div>
-                  <button className="text-link popular-link" onClick={() => visitPage("Menu")}>Explore your menu <Icon name="arrow" size={15} /></button>
+                  <div className="panel-header"><div><h2>Popular items</h2><p>Counts from saved guest orders.</p></div></div>
+                  {popularItems.length ? <div className="popular-list">{popularItems.map(([name, count]) => <div className="popular-item" key={name}><span className="dish-emoji">•</span><div className="dish-copy"><strong>{name}</strong><span>Guest orders</span></div><strong className="dish-count">{count} <small>sold</small></strong></div>)}</div> : <div className="empty-state"><strong>No item sales recorded</strong><p>Real item counts appear after guest orders are saved.</p></div>}
+                  <button className="text-link popular-link" onClick={() => visitPage("Menu")}>Manage your menu <Icon name="arrow" size={15} /></button>
                 </section>
               </div>
             </>
@@ -492,42 +643,46 @@ export default function Home() {
             <section className="panel full-panel">
               <div className="panel-header"><div><h2>{activePage === "Kitchen display" ? "On the pass" : activePage === "Orders" ? "All orders" : activePage === "Menu" ? "Your menus" : activePage === "Tables & QR" ? "Your tables" : "Restaurant details"}</h2><p>{activePage === "Kitchen display" ? "A clear view of what the kitchen is cooking." : activePage === "Menu" ? `Manage menus for ${activeRestaurant.name}.` : activePage === "Tables & QR" ? `Your dining room at ${activeRestaurant.name}, ready for the next guest.` : activePage === "Restaurant settings" ? "The finishing touches that make it yours." : "A real-time view of every guest order."}</p></div>
                 {activePage === "Menu" && <button className="primary-button compact-button" onClick={() => setShowMenuModal(true)}><Icon name="plus" size={16} />Add menu</button>}
+                {activePage === "Menu" && <button className="secondary-button compact-button" onClick={() => setShowMenuItemModal(true)}><Icon name="plus" size={16} />Add food</button>}
                 {activePage === "Tables & QR" && <button className="secondary-button compact-button" onClick={() => setQrModal("all")}><Icon name="qr" size={16} />Print QR codes</button>}
-                {activePage === "Restaurant settings" && <button className="primary-button compact-button" onClick={() => setNotice("Restaurant details saved.")}><Icon name="check" size={16} />Save changes</button>}
+                {activePage === "Restaurant settings" && <button className="primary-button compact-button" disabled={settingsSaving} onClick={saveRestaurantSettings}><Icon name="check" size={16} />{settingsSaving ? "Saving…" : "Save changes"}</button>}
                 {isOrdersPage && <button className="secondary-button compact-button" onClick={() => setOrderFilter(orderFilter === "All orders" ? "Preparing" : "All orders")}><Icon name="filter" size={16} />{orderFilter === "All orders" ? "Filter" : "Preparing only"}</button>}
               </div>
-              {isOrdersPage && <div className="filter-tabs">{["All orders", "Preparing", "Ready", "Served"].map((filter) => <button key={filter} className={orderFilter === filter ? "filter-active" : ""} onClick={() => setOrderFilter(filter)}>{filter}{filter === "Preparing" && <span>3</span>}</button>)}</div>}
-              {isOrdersPage && (
+              {isOrdersPage && <div className="filter-tabs">{["All orders", "Placed", "Preparing", "Ready", "Served"].map((filter) => <button key={filter} className={orderFilter === filter ? "filter-active" : ""} onClick={() => setOrderFilter(filter)}>{filter}</button>)}</div>}
+          {activePage === "Kitchen display" && tableAlerts.length > 0 && <section className="panel full-panel" style={{ marginBottom: 16 }}><div className="panel-header"><div><h2>Staff requests</h2><p>Guest calls from their table</p></div></div><div className="filter-tabs">{tableAlerts.map((alert) => <span className="status-pill status-placed" key={alert.id}><i />Table {alert.table} · Staff requested</span>)}</div></section>}
+
+          {isOrdersPage && (
                 <div className="full-orders-list">{filteredOrders.map((order) => (
                   <article className={`full-order ${activePage === "Kitchen display" ? "kitchen-card" : ""}`} key={order.id}>
                     <div className={`guest-avatar avatar-${order.initials.toLowerCase().slice(0, 1)}`}>{order.initials}</div>
                     <div className="full-order-info"><div className="full-order-title"><strong>{order.guest}</strong><span>{order.id}</span></div><p>{order.table} <i>·</i> {order.items}</p><small><Icon name="clock" size={13} />Placed {order.time}</small></div>
                     <span className={`status-pill status-${order.status.toLowerCase()}`}><i />{order.status}</span><strong className="order-total">{money(order.total)}</strong>
-                    <button className="secondary-button advance-button" onClick={() => advanceOrder(order.id)}>{order.status === "Preparing" ? "Mark ready" : order.status === "Ready" ? "Mark served" : "Served"}{order.status !== "Served" && <Icon name="arrow" size={14} />}</button>
+                    <button className="secondary-button advance-button" disabled={order.status === "Served"} onClick={() => advanceOrder(order.id)}>{order.status === "Placed" ? "Start preparing" : order.status === "Preparing" ? "Mark ready" : order.status === "Ready" ? "Mark served" : "Served"}{order.status !== "Served" && <Icon name="arrow" size={14} />}</button>
                   </article>
                 ))}{filteredOrders.length === 0 && <div className="empty-state"><span>🌿</span><strong>No orders just yet</strong><p>Try a different search or filter.</p></div>}</div>
               )}
               {activePage === "Menu" && <>
                 <div className="menu-collection-list">{activeRestaurant.menus.map((menu) => <article className="menu-collection-card" key={menu.id}><div><strong>{menu.name}</strong><span>{menu.categories.join(" · ")}</span></div><button className="subtle-more" onClick={() => removeMenuCollection(menu.id)} aria-label={`Remove ${menu.name} menu`}><Icon name="close" size={17} /></button></article>)}{activeRestaurant.menus.length === 0 && <div className="empty-state"><strong>No menus yet</strong><p>Add a menu to make it available to guests.</p></div>}</div>
-                <div className="menu-grid">{[{ emoji: "🍕", title: "Garden Margherita", category: "Mains · Vegetarian", price: "$18.00" }, { emoji: "🍝", title: "Sunday Truffle Pasta", category: "Mains · House favorite", price: "$24.00" }, { emoji: "🥗", title: "Little Gem Caesar", category: "Starters · Vegetarian", price: "$14.00" }, { emoji: "🍰", title: "Honeycomb Cheesecake", category: "Desserts · Contains dairy", price: "$12.00" }, { emoji: "🍋", title: "Garden Lemonade", category: "Drinks · House-made", price: "$7.00" }, { emoji: "🍣", title: "Sesame Salmon Bowl", category: "Mains · Gluten-free", price: "$22.00" }].map((item) => <article className="menu-item" key={item.title}><span className="menu-emoji">{item.emoji}</span><div><strong>{item.title}</strong><span>{item.category}</span></div><strong className="menu-price">{item.price}</strong><button className="subtle-more" aria-label={`More options for ${item.title}`}><Icon name="more" size={17} /></button></article>)}</div>
               </>}
               {activePage === "Tables & QR" && <><div className="table-count-control"><div><strong>Tables & QR codes</strong><span>Each table gets its own guest menu link.</span></div><label>Number of tables<input type="number" min={1} max={200} value={activeRestaurant.tableCount} onChange={(event) => { const count = Number(event.target.value); if (Number.isInteger(count) && count >= 1 && count <= 200) updateActiveRestaurant((restaurant) => ({ ...restaurant, tableCount: count })); }} /></label></div><div className="tables-grid">{Array.from({ length: activeRestaurant.tableCount }, (_, index) => <article className={`floor-table ${index % 4 !== 1 ? "floor-occupied" : ""}`} key={index}><span className="floor-table-icon"><Icon name="table" size={21} /></span><strong>Table {String(index + 1).padStart(2, "0")}</strong><span>{index % 4 === 1 ? "Available" : `${(index % 3) + 2} guests · ${index + 2} min`}</span><button onClick={() => setQrModal(String(index + 1).padStart(2, "0"))}><Icon name="qr" size={15} />View QR</button></article>)}</div></>}
-              {activePage === "Restaurant settings" && <div className="settings-form"><label>Restaurant name<input value={activeRestaurant.name} onChange={(event) => updateActiveRestaurant((restaurant) => ({ ...restaurant, name: event.target.value }))} /></label><label>Public email<input defaultValue="hello@bloomandbirch.com" /></label><label>Phone number<input defaultValue="+1 (555) 012-3456" /></label><label>Restaurant address<input value={activeRestaurant.location} onChange={(event) => updateActiveRestaurant((restaurant) => ({ ...restaurant, location: event.target.value }))} /></label><label className="setting-toggle"><span><strong>Accept online orders</strong><small>Let guests scan, order, and pay from the table.</small></span><input type="checkbox" defaultChecked /></label><label className="setting-toggle"><span><strong>Table-side waiter calls</strong><small>Let guests ask your team for a little help.</small></span><input type="checkbox" defaultChecked /></label></div>}
+              {activePage === "Restaurant settings" && <div className="settings-form"><label>Restaurant name<input value={activeRestaurant.name} onChange={(event) => updateActiveRestaurant((restaurant) => ({ ...restaurant, name: event.target.value }))} /></label><label>Public email<input type="email" autoComplete="email" value={restaurantEmail} onChange={(event) => setRestaurantEmail(event.target.value)} /></label><label>Phone number<input type="tel" autoComplete="tel" value={restaurantPhone} onChange={(event) => setRestaurantPhone(event.target.value)} /></label><label>Restaurant address<input value={activeRestaurant.location} onChange={(event) => updateActiveRestaurant((restaurant) => ({ ...restaurant, location: event.target.value }))} /></label><label className="setting-toggle"><span><strong>Accept online orders</strong><small>Let guests scan, order, and pay from the table.</small></span><input type="checkbox" defaultChecked /></label><label className="setting-toggle"><span><strong>Table-side waiter calls</strong><small>Let guests ask your team for a little help.</small></span><input type="checkbox" defaultChecked /></label></div>}
             </section>
           )}
 
-          {sectionCards[activePage] && <section className="section-cards">{sectionCards[activePage].map((card) => <article className="panel section-card" key={card.title}><span className="section-card-icon"><Icon name={card.icon} size={19} /></span><p>{card.title}</p><strong>{card.metric}</strong><small>{card.subtitle}</small></article>)}</section>}
+          {activePage === "Menu" && <section className="panel owner-menu-panel"><div className="panel-header"><div><h2>Guest menu</h2><p>Prices in rupees · live items shown on your guest ordering page.</p></div><span className="menu-live-count">{(activeRestaurant.items ?? []).length} dishes · Live</span></div><div className="menu-grid">{(activeRestaurant.items ?? []).map((item) => <article className="menu-item" key={item.id}><span className="menu-emoji">{item.emoji}</span><div><strong>{item.name}</strong><span>{item.category} · {item.description}</span></div><strong className="menu-price">₹{item.price.toFixed(0)}</strong><span className="menu-available">Available</span></article>)}</div></section>}
+          {sectionCards[activePage] && activePage !== "Platform admin" && <section className="section-cards">{sectionCards[activePage].map((card) => <article className="panel section-card" key={card.title}><span className="section-card-icon"><Icon name={card.icon} size={19} /></span><p>{card.title}</p><strong>{activePage === "Customers" ? card.title === "Total guests" ? storedCustomers.length.toLocaleString() : card.title === "Returning guests" ? `${storedCustomers.length ? Math.round(storedCustomers.filter((guest) => guest.visitCount > 1).length / storedCustomers.length * 100) : 0}%` : "—" : activePage === "Payments" ? card.title === "Today's revenue" ? `₹${storedOrders.reduce((sum, order) => sum + order.total, 0).toFixed(2)}` : card.title === "Average check" ? `₹${(storedOrders.length ? storedOrders.reduce((sum, order) => sum + order.total, 0) / storedOrders.length : 0).toFixed(2)}` : "—" : card.metric}</strong><small>{activePage === "Customers" && card.title === "Guest satisfaction" ? "No reviews recorded" : activePage === "Payments" && card.title === "Today's revenue" ? "Recorded orders · payment unverified" : card.subtitle}</small></article>)}</section>}
 
-          {(activePage === "Customers" || activePage === "Team" || activePage === "Payments" || activePage === "Reviews" || activePage === "Platform admin") && (
+          {(activePage === "Customers" || activePage === "Team" || activePage === "Payments" || activePage === "Reviews") && (
             <section className="panel full-panel details-panel">
               <div className="panel-header"><div><h2>{activePage === "Customers" ? "Your regulars" : activePage === "Team" ? "Your wonderful people" : activePage === "Payments" ? "Recent transactions" : activePage === "Reviews" ? "Lovely things your guests said" : "Your restaurants"}</h2><p>A little more detail to help you stay in the loop.</p></div><button className="secondary-button compact-button" onClick={() => setNotice(`${activePage} report downloaded.`)}><Icon name="download" size={16} />Export</button></div>
-              {activePage === "Customers" && <div className="simple-list">{[["SP", "Sophie Parker", "sophie.parker@email.com", "12 visits", "Regular"], ["MC", "Marcus Chen", "marcus.chen@email.com", "8 visits", "Regular"], ["AH", "Amara Hassan", "amara.h@email.com", "5 visits", "New friend"], ["JW", "Jordan Williams", "j.williams@email.com", "4 visits", "New friend"]].map((guest) => <div className="simple-row" key={guest[0]}><span className="guest-avatar">{guest[0]}</span><div><strong>{guest[1]}</strong><small>{guest[2]}</small></div><span className="simple-meta">{guest[3]}</span><span className="review-tag">{guest[4]}</span></div>)}</div>}
-              {activePage === "Team" && <div className="simple-list">{[["AR", "Alex Rivera", "Floor manager", "On shift"], ["JL", "Jamie Lee", "Head chef", "On shift"], ["AM", "Avery Morgan", "Server", "On shift"], ["KP", "Kai Patel", "Server", "Off today"]].map((member) => <div className="simple-row" key={member[0]}><span className="guest-avatar">{member[0]}</span><div><strong>{member[1]}</strong><small>{member[2]}</small></div><span className="simple-meta">{member[3]}</span><span className={`status-pill ${member[3] === "On shift" ? "status-ready" : "status-served"}`}><i />{member[3]}</span></div>)}</div>}
-              {activePage === "Payments" && <div className="simple-list">{[["Garden Margherita & more", "Today, 12:42 PM", "$68.50", "Paid"], ["Sunday Truffle Pasta", "Today, 12:18 PM", "$48.00", "Paid"], ["Table 08 · Split payment", "Today, 11:56 AM", "$32.50", "Paid"], ["Honeycomb Cheesecake & more", "Today, 11:24 AM", "$74.00", "Paid"]].map((payment) => <div className="payment-row" key={payment[0]}><span className="payment-icon"><Icon name="wallet" size={17} /></span><div><strong>{payment[0]}</strong><small>{payment[1]}</small></div><strong>{payment[2]}</strong><span className="review-tag">{payment[3]}</span></div>)}</div>}
-              {activePage === "Reviews" && <div className="simple-list">{[["EC", "Evelyn C.", "★★★★★", "“The Sunday truffle pasta is a reason to come back all on its own. The team made us feel right at home.”"], ["TW", "Theo W.", "★★★★★", "“Such a lovely little spot. We ordered from the QR menu and everything arrived fresh and beautifully presented.”"], ["MB", "Mia B.", "★★★★☆", "“Wonderful food and the kindest staff. The garden lemonade was an unexpected delight!”"]].map((review) => <div className="review-row" key={review[1]}><span className="guest-avatar">{review[0]}</span><div><div className="review-head"><strong>{review[1]}</strong><span>{review[2]}</span></div><p>{review[3]}</p></div><button className="text-link" onClick={() => setNotice(`Reply to ${review[1]} is ready to write.`)}>Reply <Icon name="arrow" size={14} /></button></div>)}</div>}
-              {activePage === "Platform admin" && <div className="simple-list">{[["BB", "Bloom & Birch", "Portland, OR · 2 locations", "Active"], ["SC", "Sunday Club", "Brooklyn, NY · 1 location", "Active"], ["GN", "Greenhouse Kitchen", "Austin, TX · 3 locations", "Active"], ["TS", "The Slow Table", "Seattle, WA · 1 location", "Trial"]].map((restaurant) => <div className="simple-row" key={restaurant[0]}><span className="guest-avatar">{restaurant[0]}</span><div><strong>{restaurant[1]}</strong><small>{restaurant[2]}</small></div><span className="simple-meta">{restaurant[3]}</span><span className="review-tag">{restaurant[3]}</span></div>)}</div>}
+              {activePage === "Customers" && <div className="simple-list">{customerLoadError ? <div className="empty-state"><strong>Customer database unavailable</strong><p>{customerLoadError}</p></div> : storedCustomers.length === 0 ? <div className="empty-state"><strong>No customer visits recorded yet</strong><p>Customers appear here after they share their name and mobile at a table and place an order.</p></div> : storedCustomers.map((guest) => <div className="simple-row" key={guest.id}><span className="guest-avatar">{guest.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span><div><strong>{guest.name}</strong><small>{guest.phone} · Last visit {new Date(guest.lastVisitAt).toLocaleDateString()}</small></div><span className="simple-meta">{guest.visitCount} visits</span><span className="review-tag">{guest.visitCount > 1 ? "Returning" : "New guest"}</span></div>)}</div>}
+              {activePage === "Team" && <div className="simple-list"><div className="empty-state"><strong>Team records need to be added</strong><p>The previous names were sample data. Staff profiles and shift tracking are not connected to a database yet.</p></div></div>}
+              {activePage === "Payments" && <div className="simple-list">{customerLoadError ? <div className="empty-state"><strong>Order history unavailable</strong><p>{customerLoadError}</p></div> : storedOrders.length === 0 ? <div className="empty-state"><strong>No orders recorded yet</strong><p>Orders placed from a table appear here. Payment stays unverified until a payment provider confirms it.</p></div> : storedOrders.map((order) => <div className="payment-row" key={order.id}><span className="payment-icon"><Icon name="wallet" size={17} /></span><div><strong>{order.customerName} · Table {order.table}</strong><small>{new Date(order.createdAt).toLocaleString()} · {order.items.map((item) => `${item.quantity} × ${item.name}`).join(", ")}</small></div><strong>₹{order.total.toFixed(2)}</strong><span className="review-tag">Payment unverified</span></div>)}</div>}
+              {activePage === "Reviews" && <div className="simple-list"><div className="empty-state"><strong>No verified reviews recorded</strong><p>The previous reviews were sample data. Review submission and storage are not connected yet.</p></div></div>}
             </section>
           )}
+
+          {activePage === "Platform admin" && <PlatformAdminPanel onNotice={(message) => { setNotice(message); window.setTimeout(() => setNotice(""), 3000); }} />}
 
           <footer className="page-footer"><span>Made for the people who make the food. <span>♥</span></span><span>Need a hand? <button onClick={() => visitPage("Reviews")}>We’re right here <Icon name="arrow" size={13} /></button></span></footer>
         </div>
@@ -535,14 +690,21 @@ export default function Home() {
 
       {notice && <div className="toast" role="status"><span className="toast-check"><Icon name="check" size={14} /></span>{notice}<button aria-label="Dismiss message" onClick={() => setNotice("")}><Icon name="close" size={15} /></button></div>}
 
-      {showNewOrder && <div className="modal-backdrop" role="presentation" onClick={() => setShowNewOrder(false)}><section className="new-order-modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading" onClick={(event) => event.stopPropagation()}><button className="modal-close" aria-label="Close dialog" onClick={() => setShowNewOrder(false)}><Icon name="close" /></button><span className="modal-icon"><Icon name="receipt" size={22} /></span><h2 id="modal-heading">Start a lovely new order</h2><p>Choose how this guest would like to order.</p><div className="order-type-list"><button onClick={() => { setShowNewOrder(false); setNotice("Dine-in order started. Choose a table to continue."); }}><span><Icon name="table" size={18} /></span><div><strong>Dine in</strong><small>Start an order for a table</small></div><Icon name="chevron" size={17} /></button><button onClick={() => { setShowNewOrder(false); setNotice("Takeaway order started."); }}><span><Icon name="menu" size={18} /></span><div><strong>Takeaway</strong><small>A guest is picking up their order</small></div><Icon name="chevron" size={17} /></button></div><button className="modal-cancel" onClick={() => setShowNewOrder(false)}>Maybe later</button></section></div>}
-
       {showMenuModal && <div className="guest-modal-backdrop" onClick={() => setShowMenuModal(false)}><section className="menu-setup-modal" role="dialog" aria-modal="true" aria-labelledby="menu-setup-heading" onClick={(event) => event.stopPropagation()}>
         <button className="guest-modal-close" onClick={() => setShowMenuModal(false)} aria-label="Close"><Icon name="close" size={18} /></button>
         <span className="guest-section-eyebrow">MAKE IT YOURS</span><h2 id="menu-setup-heading">Add a menu</h2><p>Create a menu for a service, day, or occasion. Guests will be able to choose it from their table.</p>
         <label className="menu-name-field">Menu name<input autoFocus value={newMenuName} onChange={(event) => setNewMenuName(event.target.value)} placeholder="e.g. Happy hour" /></label>
         <fieldset className="menu-category-options"><legend>Include categories</legend>{menuCategoryNames.map((category) => <label key={category}><input type="checkbox" checked={newMenuCategories.includes(category)} onChange={(event) => setNewMenuCategories((current) => event.target.checked ? [...current, category] : current.filter((value) => value !== category))} /><span>{category}</span></label>)}</fieldset>
         <button className="guest-primary-button" onClick={addMenuCollection}>Create menu <span>Save</span></button>
+      </section></div>}
+
+      {showMenuItemModal && <div className="guest-modal-backdrop" onClick={() => setShowMenuItemModal(false)}><section className="menu-setup-modal" role="dialog" aria-modal="true" aria-labelledby="menu-item-heading" onClick={(event) => event.stopPropagation()}>
+        <button className="guest-modal-close" onClick={() => setShowMenuItemModal(false)} aria-label="Close"><Icon name="close" size={18} /></button>
+        <span className="guest-section-eyebrow">OWNER MENU</span><h2 id="menu-item-heading">Add food or drink</h2><p>Guests will see this item on its matching menu category.</p>
+        <label className="menu-name-field">Item name<input value={newMenuItem.name} onChange={(event) => setNewMenuItem((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Masala dosa" /></label>
+        <label className="menu-name-field">Description<input value={newMenuItem.description} onChange={(event) => setNewMenuItem((current) => ({ ...current, description: event.target.value }))} placeholder="Ingredients and short details" /></label>
+        <div className="menu-item-form-row"><label className="menu-name-field">Price (INR)<input type="number" min="1" step="1" value={newMenuItem.price} onChange={(event) => setNewMenuItem((current) => ({ ...current, price: event.target.value }))} placeholder="199" /></label><label className="menu-name-field">Category<select value={newMenuItem.category} onChange={(event) => setNewMenuItem((current) => ({ ...current, category: event.target.value as MenuCategory }))}>{menuCategoryNames.map((category) => <option key={category} value={category}>{category}</option>)}</select></label></div>
+        <button className="guest-primary-button" onClick={addMenuItem}>Add to guest menu <span>Save</span></button>
       </section></div>}
 
       {qrModal && <div className="qr-sheet-backdrop" onClick={() => setQrModal(null)}><section className="qr-sheet" role="dialog" aria-modal="true" aria-labelledby="qr-sheet-heading" onClick={(event) => event.stopPropagation()}>
