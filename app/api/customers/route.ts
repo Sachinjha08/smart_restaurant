@@ -1,4 +1,4 @@
-import { restaurantDatabase } from "@/lib/mongo";
+import { mongoErrorMessage, restaurantDatabase } from "@/lib/mongo";
 
 export const runtime = "nodejs";
 
@@ -11,8 +11,8 @@ export async function GET(request: Request) {
     const alerts = await db.collection("tableAlerts").find(restaurant ? { restaurantId: restaurant, status: "open" } : { status: "open" }).sort({ createdAt: -1 }).limit(100).toArray();
     const reviews = await db.collection("guestReviews").find(restaurant ? { restaurantId: restaurant } : {}).sort({ createdAt: -1 }).limit(100).toArray();
     return Response.json({ customers: customers.map(({ _id, ...customer }) => ({ ...customer, id: String(_id) })), orders: orders.map(({ _id, ...order }) => ({ ...order, id: String(_id) })), alerts: alerts.map(({ _id, ...alert }) => ({ ...alert, id: String(_id) })), reviews: reviews.map(({ _id, ...review }) => ({ ...review, id: String(_id) })) });
-  } catch {
-    return Response.json({ error: process.env.MONGODB_URI ? "MongoDB is not responding. Check that the MongoDB service is running." : "MONGODB_URI is missing. Add it to .env and restart the dev server." }, { status: 503 });
+  } catch (error) {
+    return Response.json({ error: mongoErrorMessage(error) }, { status: 503 });
   }
 }
 
@@ -38,8 +38,8 @@ export async function POST(request: Request) {
     const order = { customerId: customer?._id, customerName: name, phone, restaurantId, table, items, total: Math.round(total * 100) / 100, paymentStatus: "unverified", orderStatus: "placed", estimatedMinutes: 20, createdAt: now };
     const result = await db.collection("guestOrders").insertOne(order);
     return Response.json({ customerId: String(customer?._id), orderId: String(result.insertedId), estimatedMinutes: 20 }, { status: 201 });
-  } catch {
-    return Response.json({ error: process.env.MONGODB_URI ? "Could not save this visit because MongoDB is not responding. Check that the MongoDB service is running." : "MONGODB_URI is missing. Add it to .env and restart the dev server." }, { status: 503 });
+  } catch (error) {
+    return Response.json({ error: mongoErrorMessage(error) }, { status: 503 });
   }
 }
 
@@ -60,8 +60,8 @@ export async function PUT(request: Request) {
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) return Response.json({ error: "Choose a rating from 1 to 5." }, { status: 400 });
     await db.collection("guestReviews").insertOne({ restaurantId, table, rating, message, createdAt: new Date() });
     return Response.json({ saved: true }, { status: 201 });
-  } catch {
-    return Response.json({ error: process.env.MONGODB_URI ? "Could not save this request." : "MONGODB_URI is missing." }, { status: 503 });
+  } catch (error) {
+    return Response.json({ error: mongoErrorMessage(error) }, { status: 503 });
   }
 }
 
@@ -80,7 +80,7 @@ export async function PATCH(request: Request) {
     );
     if (!result.matchedCount) return Response.json({ error: "Order not found." }, { status: 404 });
     return Response.json({ saved: true });
-  } catch {
-    return Response.json({ error: process.env.MONGODB_URI ? "Could not update order status in MongoDB." : "MONGODB_URI is missing." }, { status: 503 });
+  } catch (error) {
+    return Response.json({ error: mongoErrorMessage(error) }, { status: 503 });
   }
 }
