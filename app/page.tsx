@@ -118,7 +118,16 @@ type StoredOrder = { id: string; customerName: string; phone: string; table: str
 type TableAlert = { id: string; table: string; createdAt: string };
 type GuestReview = { id: string; table: string; rating: number; message: string; createdAt: string };
 
-const configuredAppOrigin = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
+const configuredAppOrigin = (() => {
+  const configuredUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (!configuredUrl) return "";
+  try {
+    const parsedUrl = new URL(configuredUrl);
+    return parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:" ? parsedUrl.origin : "";
+  } catch {
+    return "";
+  }
+})();
 
 const navGroups: { label: string; items: { label: string; icon: string; badge?: string }[] }[] = [
   { label: "WORKSPACE", items: [{ label: "Overview", icon: "grid" }, { label: "Orders", icon: "receipt" }, { label: "Kitchen display", icon: "chef" }, { label: "Menu", icon: "menu" }, { label: "Tables & QR", icon: "table" }] },
