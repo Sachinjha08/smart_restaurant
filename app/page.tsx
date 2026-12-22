@@ -271,7 +271,10 @@ export default function Home() {
   const qrCodeRefs = useRef<Record<string, SVGSVGElement | null>>({});
 
   useEffect(() => {
-    if (!configuredAppOrigin) setAppOrigin(window.location.origin);
+    const browserOrigin = window.location.origin;
+    const browserHostname = window.location.hostname.toLowerCase();
+    const isLoopback = browserHostname === "localhost" || browserHostname === "127.0.0.1" || browserHostname === "[::1]";
+    setAppOrigin(isLoopback && configuredAppOrigin ? configuredAppOrigin : browserOrigin);
   }, []);
   useEffect(() => {
     const savedRestaurants = readRestaurantSetups();
@@ -718,7 +721,7 @@ export default function Home() {
 
       {qrModal && <div className="qr-sheet-backdrop" onClick={() => setQrModal(null)}><section className="qr-sheet" role="dialog" aria-modal="true" aria-labelledby="qr-sheet-heading" onClick={(event) => event.stopPropagation()}>
         <button className="qr-sheet-close" aria-label="Close QR codes" onClick={() => setQrModal(null)}><Icon name="close" size={18} /></button>
-        <div className="qr-sheet-head"><div><span className="qr-sheet-eyebrow">READY FOR YOUR TABLES</span><h2 id="qr-sheet-heading">{qrModal === "all" ? "Your table QR codes" : `Table ${qrModal} QR code`}</h2><p>Guests scan the code to open your menu and order from their table.</p>{qrUsesLocalhost && <p className="qr-local-warning">This QR points to localhost, which your phone can’t reach. Set NEXT_PUBLIC_APP_URL to your public website URL (or this computer’s Wi-Fi IP) and restart the app.</p>}</div><div className="qr-sheet-actions">{qrModal !== "all" && <button className="secondary-button qr-print-button" onClick={() => window.print()}>Print this code</button>}{qrModal === "all" && <button className="secondary-button qr-print-button" onClick={() => window.print()}>Print all codes</button>}{qrModal !== "all" && <button className="primary-button qr-print-button" onClick={() => downloadQrCode(qrModal)}><Icon name="download" size={15} />Download QR</button>}</div></div>
+        <div className="qr-sheet-head"><div><span className="qr-sheet-eyebrow">READY FOR YOUR TABLES</span><h2 id="qr-sheet-heading">{qrModal === "all" ? "Your table QR codes" : `Table ${qrModal} QR code`}</h2><p>Guests scan the code to open your menu and order from their table.</p><p className="qr-sheet-origin">QR links open at: <strong>{appOrigin || "Preparing address…"}</strong></p>{qrUsesLocalhost && <p className="qr-local-warning">This QR points to localhost, which your phone can’t reach. Set NEXT_PUBLIC_APP_URL to your public website URL (or this computer’s Wi-Fi IP) and restart the app.</p>}</div><div className="qr-sheet-actions">{qrModal !== "all" && <button className="secondary-button qr-print-button" onClick={() => window.print()}>Print this code</button>}{qrModal === "all" && <button className="secondary-button qr-print-button" onClick={() => window.print()}>Print all codes</button>}{qrModal !== "all" && <button className="primary-button qr-print-button" onClick={() => downloadQrCode(qrModal)}><Icon name="download" size={15} />Download QR</button>}</div></div>
         <div className={`qr-sheet-grid ${qrModal === "all" ? "qr-sheet-grid-all" : ""}`}>{(qrModal === "all" ? Array.from({ length: activeRestaurant.tableCount }, (_, index) => String(index + 1).padStart(2, "0")) : [qrModal]).map((tableNumber) => {
           const guestUrl = new URLSearchParams({ table: tableNumber, restaurant: activeRestaurant.id }).toString();
           const targetUrl = appOrigin ? `${appOrigin}/order?${guestUrl}` : "";

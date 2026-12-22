@@ -370,4 +370,6 @@ h1 { margin: 0; color: #32342f; font: 700 26px/1.3 var(--font-display); letter-s
 .admin-access-check > span { display: grid; gap: 3px; }
 .admin-access-check small { color: #89877d; font-size: 10px; font-weight: 400; line-height: 1.5; }
 .admin-payment-modal { width: min(100%, 440px); }
+.qr-sheet-head .qr-sheet-origin { margin-top: 7px; color: #777970; font-size: 9px; overflow-wrap: anywhere; }
+.qr-sheet-origin strong { color: #526d56; font-weight: 600; }
 @media (max-width: 700px) { .platform-admin-toolbar { align-items: flex-start; flex-direction: column; }.platform-admin-content .admin-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }.platform-restaurant-row { grid-template-columns: 34px minmax(0, 1fr); }.platform-restaurant-row .access-toggle { grid-column: 2; justify-self: start; }.admin-form-modal { width: 100%; max-height: 92vh; padding: 22px 18px max(22px, env(safe-area-inset-bottom)); border-radius: 15px 15px 0 0; }.admin-form-grid { grid-template-columns: 1fr; }.admin-form-grid .admin-form-wide { grid-column: auto; } }
