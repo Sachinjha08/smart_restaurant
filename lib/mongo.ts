@@ -22,8 +22,8 @@ export function mongoErrorMessage(error: unknown) {
   if (failure?.code === 13 || failure?.codeName === "Unauthorized") {
     return "The MongoDB user is missing database permissions. Grant read and write access to this database in Atlas.";
   }
-  if (failure?.name === "MongoServerSelectionError" || failure?.name === "MongoNetworkError" || failure?.name === "MongoParseError") {
-    return "MongoDB could not be reached. Check the Atlas URI and allow the Render service outbound IPs in Atlas Network Access.";
+  if (failure?.name === "MongoServerSelectionError" || failure?.name === "MongoNetworkError" || failure?.name === "MongoParseError" || ["ETIMEOUT", "ENOTFOUND", "ECONNREFUSED", "ECONNRESET"].includes(String(failure?.code))) {
+    return "MongoDB could not be reached. Check your internet/DNS connection and allow this computer's public IP in Atlas Network Access.";
   }
   return "MongoDB could not complete this request. Check the Render service logs for the MongoDB error details.";
 }
